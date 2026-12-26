@@ -3,7 +3,7 @@
 
 Run on a private display (nothing shows up on yours):
 
-    tests/headless.sh python3 -I tests/test_gui.py
+    tests/headless.sh python3 -I tests/gui_test.py
 
 The engine uses in-memory settings, a fake Shell and a fake Flatpak in a
 throwaway home folder, so the test never changes your real themes.
@@ -19,8 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from util import FakeFlatpak, FakeHomeTest, memory_settings  # noqa: E402
 
 if os.environ.get("CONSISTENCY_HEADLESS") != "1":
-    raise unittest.SkipTest("GUI tests run on a private display: tests/headless.sh "
-                            "python3 -I tests/test_gui.py")
+    sys.exit("The GUI test runs on a private display: tests/headless.sh python3 -I "
+             "tests/gui_test.py")
 
 import gi  # noqa: E402
 

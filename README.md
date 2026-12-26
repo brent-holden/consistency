@@ -66,20 +66,22 @@ startup and asks you to restart it once.
 ## Tests
 
 ```sh
-cd tests && python3 -m unittest discover -s . -p 'test_*.py'   # engine
-tests/headless.sh python3 -I tests/test_gui.py                  # the window
-python3 -m pyflakes src tests
-tests/ci.sh                                                     # all of CI, in its container
+tests/ci.sh                                    # everything CI runs, in its containers
+cd tests && python3 -m unittest discover -s . -p 'test_*.py'   # engine only
+tests/headless.sh python3 -I tests/gui_test.py                  # the window only
 ```
 
-`tests/ci.sh` runs exactly what GitHub's CI runs, in the same Ubuntu 26.04
-image (with podman or docker). Run it before pushing.
+`tests/ci.sh` runs exactly what GitHub's CI runs, in the same container
+images (with podman or docker): pyflakes, desktop entry and AppStream
+validation, the engine and GUI tests, and a Flatpak build against GNOME 51.
+Run it before pushing. In CI, Python warnings and GTK criticals fail the run.
 
 Every test runs in a throwaway home folder with in-memory settings, a fake
 Shell and a fake Flatpak, so none of them change your desktop. The GUI test
-runs on a private headless display (mutter, or Xvfb) and is skipped if run
-any other way. `tests/headless.sh python3 -I tests/render_screenshot.py dark`
-redraws `docs/screenshot.png`.
+runs on a private headless display (mutter, or Xvfb) with empty GTK config
+folders, so your own theme can't affect it, and refuses to run any other
+way. `tests/headless.sh python3 -I tests/render_screenshot.py dark` redraws
+`docs/screenshot.png`.
 
 ## License
 

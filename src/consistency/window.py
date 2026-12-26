@@ -25,7 +25,7 @@ from .settings import USER_THEME_URL  # noqa: E402
 STATE_ICONS = {"ok": "object-select-symbolic", "problem": "dialog-warning-symbolic",
                "info": "dialog-information-symbolic"}
 
-CSS = b"""
+CSS = """
 .status-ok { color: @success_color; }
 .status-problem { color: @warning_color; }
 .status-info { color: alpha(currentColor, 0.55); }
@@ -80,7 +80,7 @@ class Window(Adw.ApplicationWindow):
         self.last_change: dict | None = None
 
         provider = Gtk.CssProvider()
-        provider.load_from_data(CSS)
+        provider.load_from_string(CSS)
         Gtk.StyleContext.add_provider_for_display(
             self.get_display(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 

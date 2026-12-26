@@ -45,21 +45,14 @@ finish-args:
 
 modules:
   # Only the GSettings backend (lib/gio/modules/libdconfsettings.so) is
-  # kept; it talks to the host's dconf service over D-Bus.
+  # built and installed; it talks to the host's dconf service over D-Bus.
+  # (Building just that target also skips dconf's service and CLI.)
   - name: dconf
-    buildsystem: meson
-    config-opts:
-      - -Dbash_completion=false
-      - -Dman=false
-      - -Dvapi=false
-    cleanup:
-      - /bin
-      - /include
-      - /libexec
-      - /lib/libdconf.so*
-      - /lib/pkgconfig
-      - /lib/systemd
-      - /share
+    buildsystem: simple
+    build-commands:
+      - meson setup _build --prefix=/app -Dbash_completion=false -Dman=false -Dvapi=false
+      - ninja -C _build gsettings/libdconfsettings.so
+      - install -Dm755 _build/gsettings/libdconfsettings.so /app/lib/gio/modules/libdconfsettings.so
     sources:
       - type: archive
         url: https://download.gnome.org/sources/dconf/51/dconf-51.0.tar.xz
