@@ -1,0 +1,94 @@
+id: io.github.brent_holden.Consistency
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: consistency
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+
+  # Find every installed theme: yours, the old ~/.themes and ~/.icons
+  # folders, and the system's (/usr/share, seen as /run/host/usr/share).
+  # Themes Flatpak apps can't see (system and ~/.themes ones) are copied
+  # into ~/.local/share/themes or icons, which Flatpak apps can see.
+  - --filesystem=xdg-data/themes:create
+  - --filesystem=xdg-data/icons:create
+  - --filesystem=~/.themes:ro
+  - --filesystem=~/.icons:ro
+  - --filesystem=host-os:ro
+
+  # GTK 4 and libadwaita apps ignore the GTK theme setting; the only way to
+  # restyle them is ~/.config/gtk-4.0/gtk.css. Consistency copies the
+  # theme's GTK 4 styles there (backing up anything of yours, with undo).
+  - --filesystem=xdg-config/gtk-4.0:create
+
+  # Let Flatpak apps see your theme: adds read-only access to the themes
+  # folder and GTK 4 styles to Flatpak's global user override (what
+  # `flatpak override --user` writes). Broad: anything that can write there
+  # can grant Flatpak apps any permission. Consistency only ever adds or
+  # removes those two entries, plus its own entry (see flatpak.py).
+  - --filesystem=xdg-data/flatpak/overrides:create
+
+  # Shell themes: check / turn on the User Themes extension.
+  - --talk-name=org.gnome.Shell.Extensions
+
+  # Read and set org.gnome.desktop.interface (GTK theme, icons, cursor,
+  # dark style) and the User Themes setting on the host. Only the app's
+  # `gsettings` subprocess uses these; the GNOME runtime has no dconf GIO
+  # module, so the module below adds one.
+  - --filesystem=xdg-run/dconf
+  - --filesystem=~/.config/dconf:ro
+  - --talk-name=ca.desrt.dconf
+
+modules:
+  # Only the GSettings backend (lib/gio/modules/libdconfsettings.so) is
+  # kept; it talks to the host's dconf service over D-Bus.
+  - name: dconf
+    buildsystem: meson
+    config-opts:
+      - -Dbash_completion=false
+      - -Dman=false
+      - -Dvapi=false
+    cleanup:
+      - /bin
+      - /include
+      - /libexec
+      - /lib/libdconf.so*
+      - /lib/pkgconfig
+      - /lib/systemd
+      - /share
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/dconf/51/dconf-51.0.tar.xz
+        sha256: e65c1b7867f836faad9f9ee04acf5c5a6cae2bbc784833fe093207e0cb590248
+
+  - name: consistency
+    buildsystem: simple
+    build-commands:
+      - install -d /app/share/consistency
+      - cp -r src/consistency /app/share/consistency/
+      - find /app/share/consistency -name __pycache__ -prune -exec rm -rf {} +
+      - python3 -m compileall -q /app/share/consistency
+      - install -Dm755 consistency.sh /app/bin/consistency
+      - install -Dm644 data/io.github.brent_holden.Consistency.svg
+          /app/share/icons/hicolor/scalable/apps/io.github.brent_holden.Consistency.svg
+      - "sed 's|@EXEC@|consistency|' data/io.github.brent_holden.Consistency.desktop > io.github.brent_holden.Consistency.desktop"
+      - desktop-file-validate io.github.brent_holden.Consistency.desktop
+      - install -Dm644 io.github.brent_holden.Consistency.desktop
+          /app/share/applications/io.github.brent_holden.Consistency.desktop
+      - install -Dm644 data/io.github.brent_holden.Consistency.metainfo.xml
+          /app/share/metainfo/io.github.brent_holden.Consistency.metainfo.xml
+      - install -Dm644 -t /app/share/glib-2.0/schemas data/schemas/*.gschema.xml
+      - glib-compile-schemas /app/share/glib-2.0/schemas
+    sources:
+      - type: dir
+        path: ../src
+        dest: src
+      - type: dir
+        path: ../data
+        dest: data
+      - type: file
+        path: consistency.sh

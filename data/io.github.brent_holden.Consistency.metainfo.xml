@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.brent_holden.Consistency</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>Consistency</name>
+  <summary>One theme for every app</summary>
+
+  <developer id="io.github.brent_holden">
+    <name>Brent Holden</name>
+  </developer>
+
+  <description>
+    <p>
+      Pick a theme and every app uses it. GNOME Tweaks sets the GTK theme,
+      but GTK 4 and libadwaita apps ignore it, Flatpak apps can't see it, and
+      the Shell, icons and cursor are set separately. Consistency sets all of
+      them at once and shows you which apps match.
+    </p>
+    <ul>
+      <li>GTK 3 apps, and Electron apps like Slack and VS Code, which draw their title bar with GTK 3</li>
+      <li>GTK 4 and libadwaita apps, including themes that pack their styles in a gtk.gresource</li>
+      <li>Flatpak apps, through Flatpak's own read-only permission override</li>
+      <li>GNOME Shell (with the User Themes extension), icons, cursor and dark style</li>
+      <li>Every change can be undone, and Fix All repairs anything that doesn't match</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.brent_holden.Consistency.desktop</launchable>
+  <url type="homepage">https://github.com/brent-holden/consistency</url>
+  <url type="bugtracker">https://github.com/brent-holden/consistency/issues</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <caption>One theme, applied everywhere</caption>
+      <image>https://raw.githubusercontent.com/brent-holden/consistency/main/docs/screenshot.png</image>
+    </screenshot>
+  </screenshots>
+
+  <categories>
+    <category>Settings</category>
+    <category>DesktopSettings</category>
+  </categories>
+  <keywords>
+    <keyword>theme</keyword>
+    <keyword>gtk</keyword>
+    <keyword>libadwaita</keyword>
+    <keyword>flatpak</keyword>
+    <keyword>appearance</keyword>
+  </keywords>
+
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#c0bfbc</color>
+    <color type="primary" scheme_preference="dark">#3d3846</color>
+  </branding>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="0.1.0" date="2026-12-26">
+      <description>
+        <p>First release: pick a style, icons, cursor and Shell theme, and Consistency applies them to GTK 3, GTK 4, Electron and Flatpak apps, with undo and a check that everything matches.</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Consistency
+Comment=Pick one theme and every app uses it: GTK 3, GTK 4, Flatpak, Electron and the Shell
+Exec=@EXEC@
+Icon=io.github.brent_holden.Consistency
+Terminal=false
+Categories=Settings;DesktopSettings;GNOME;GTK;
+Keywords=theme;gtk;gtk4;libadwaita;flatpak;icons;cursor;shell;appearance;tweaks;
+StartupWMClass=io.github.brent_holden.Consistency
