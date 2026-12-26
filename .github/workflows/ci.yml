@@ -1,10 +1,12 @@
 # Lints Consistency and runs its tests on every push and pull request, on
 # Ubuntu 26.04 (GTK 4, libadwaita 1.9), with Xvfb for the GUI test.
+# tests/ci.sh runs the same steps locally; keep the two in step.
 name: CI
 
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test:

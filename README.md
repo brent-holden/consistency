@@ -1,5 +1,7 @@
 # Consistency
 
+[![CI](https://github.com/brent-holden/consistency/actions/workflows/ci.yml/badge.svg)](https://github.com/brent-holden/consistency/actions/workflows/ci.yml)
+
 Pick one theme. Every app uses it.
 
 ![Consistency](docs/screenshot.png)
@@ -67,7 +69,11 @@ startup and asks you to restart it once.
 cd tests && python3 -m unittest discover -s . -p 'test_*.py'   # engine
 tests/headless.sh python3 -I tests/test_gui.py                  # the window
 python3 -m pyflakes src tests
+tests/ci.sh                                                     # all of CI, in its container
 ```
+
+`tests/ci.sh` runs exactly what GitHub's CI runs, in the same Ubuntu 26.04
+image (with podman or docker). Run it before pushing.
 
 Every test runs in a throwaway home folder with in-memory settings, a fake
 Shell and a fake Flatpak, so none of them change your desktop. The GUI test
