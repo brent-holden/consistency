@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import shutil
 import unittest
 
 from util import FakeHomeTest
 
-from consistency import gtk4
+from consistency import gtk4, themes
 
 
 class Gtk4Test(FakeHomeTest):
@@ -36,6 +37,55 @@ class Gtk4Test(FakeHomeTest):
         self.assertFalse((self.cfg / ".consistency-backup").exists())
         self.assertTrue((self.cfg / "settings.ini").is_file())
         self.assertEqual(gtk4.applied(), "")
+
+    def test_apply_records_source_path_and_fingerprint(self):
+        d = self.make_style("Mine")
+        gtk4.apply("Mine", d)
+        state = gtk4._read_state()
+        self.assertEqual(state["source_path"], str(d))
+        self.assertEqual(state["source_fp"],
+                         themes.fingerprint(d / "gtk-4.0"))
+        self.assertFalse(gtk4.stale())
+
+    def test_stale_compares_original_source_not_the_copy(self):
+        source = self.make_style("Sys", root=self.system / "themes")
+        copy = self.user_themes / "Sys"
+        shutil.copytree(source, copy, symlinks=True)
+        source_fp = themes.fingerprint(source / "gtk-4.0")
+        gtk4.apply("Sys", copy, source_path=source, source_fp=source_fp)
+        self.assertFalse(gtk4.stale())
+        (source / "gtk-4.0" / "gtk.css").write_text("/* changed source */")
+        self.assertTrue(gtk4.stale())
+        # Re-applying the old copy with its old source fingerprint does not
+        # make the source look fresh.
+        gtk4.apply("Sys", copy, source_path=source, source_fp=source_fp)
+        self.assertTrue(gtk4.stale())
+
+    def test_symlinked_theme_root_outside_roots_keeps_source(self):
+        outside = self.home / "outside"
+        self.write(outside / "gtk-4.0" / "gtk.css", "/* outside */")
+        link = self.home / ".themes" / "Outside"
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(outside, target_is_directory=True)
+        gtk4.apply("Outside", link)
+        state = gtk4._read_state()
+        self.assertEqual(state["source_path"], str(link))
+        self.assertFalse(gtk4.stale())
+        (outside / "gtk-4.0" / "gtk.css").write_text("/* changed */")
+        self.assertTrue(gtk4.stale())
+
+    def test_missing_created_file_is_incomplete(self):
+        d = self.make_style("Mine")
+        gtk4.apply("Mine", d)
+        self.assertFalse(gtk4.incomplete())
+        (self.cfg / "gtk.css").unlink()
+        self.assertTrue(gtk4.incomplete())
+
+    def test_old_state_without_source_is_not_stale(self):
+        self.write(self.cfg / gtk4.STATE,
+                   '{"theme": "Old", "created": []}')
+        self.assertEqual(gtk4._read_state()["source_path"], "")
+        self.assertFalse(gtk4.stale())
 
     def test_theme_without_gtk4_refused(self):
         d = self.make_style("Old", gtk4=False)

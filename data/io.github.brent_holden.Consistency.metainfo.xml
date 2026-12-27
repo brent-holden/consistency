@@ -21,9 +21,10 @@
     <ul>
       <li>GTK 3 apps, and Electron apps like Slack and VS Code, which draw their title bar with GTK 3</li>
       <li>GTK 4 and libadwaita apps, including themes that pack their styles in a gtk.gresource</li>
-      <li>Flatpak apps, through Flatpak's own read-only permission override</li>
-      <li>GNOME Shell (with the User Themes extension), icons, cursor and dark style</li>
-      <li>Every change can be undone, and Fix All repairs anything that doesn't match</li>
+      <li>Flatpak apps, through Flatpak's own read-only permission override, with safe copy maintenance</li>
+      <li>GNOME Shell (with the User Themes extension), icons, cursor and dark style; Shell is an independent choice</li>
+      <li>CSS-based light/dark detection, live updates, a command line, and Undo Last Change</li>
+      <li>Read-only Qt and Snap guidance, and Fix All for anything that doesn't match</li>
     </ul>
   </description>
 
@@ -67,6 +68,11 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.2.0" date="2026-12-27">
+      <description>
+        <p>Live theme monitoring, a command line, CSS-based light/dark detection, safe Flatpak copy maintenance, Qt and Snap guidance, a color preview, and Undo Last Change.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-26">
       <description>
         <p>First release: pick a style, icons, cursor and Shell theme, and Consistency applies them to GTK 3, GTK 4, Electron and Flatpak apps, with undo and a check that everything matches.</p>

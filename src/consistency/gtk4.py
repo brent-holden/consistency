@@ -25,10 +25,12 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import paths
+from . import paths, themes
+from .i18n import _
 
 STATE = ".consistency-gtk4.json"
 BACKUP = ".consistency-backup"
+INSTALLING = ".consistency-installing.json"
 _RESOURCE_REF = re.compile(r"resource://(/[^\"')\s]+)")
 # Resources every GTK 4 app has; a user stylesheet may import these.
 _BUILTIN = ("/org/gtk/", "/org/gnome/Adwaita/", "/org/gnome/adwaita/")
@@ -39,14 +41,21 @@ class Gtk4Error(Exception):
 
 
 def _plain_name(name) -> bool:
-    return (isinstance(name, str) and bool(name) and name == Path(name).name
-            and name not in (".", ".."))
+    if not isinstance(name, str) or not name or name in (".", ".."):
+        return False
+    if name != Path(name).name or "\x00" in name:
+        return False
+    try:
+        os.fsencode(name)
+    except (UnicodeEncodeError, ValueError):
+        return False
+    return True
 
 
 def _within(path: Path, root: Path) -> bool:
     try:
         return path.resolve(strict=True).is_relative_to(root.resolve())
-    except OSError:
+    except (OSError, RuntimeError, ValueError):
         return False
 
 
@@ -64,13 +73,46 @@ def _read_state() -> dict | None:
     created = [n for n in data.get("created", [])
                if _plain_name(n) and not n.startswith(".consistency")]
     theme = data.get("theme") if isinstance(data.get("theme"), str) else ""
-    return {"theme": theme, "created": created}
+    source_path = data.get("source_path")
+    if not isinstance(source_path, str) or not source_path:
+        source_path = ""
+    else:
+        try:
+            valid = paths.is_theme_source(paths.resolve_host_path(source_path))
+        except (OSError, RuntimeError, ValueError):
+            valid = False
+        if not valid:
+            source_path = ""
+    source_fp = data.get("source_fp")
+    if not isinstance(source_fp, str):
+        source_fp = ""
+    return {"theme": theme, "created": created,
+            "source_path": source_path, "source_fp": source_fp}
 
 
 def applied() -> str:
     """The theme whose styles Consistency put in ~/.config/gtk-4.0 ("" if none)."""
     state = _read_state()
     return state["theme"] if state else ""
+
+
+def applied_source() -> tuple[str, str]:
+    """The (source_path, source_fp) recorded for the applied styles."""
+    state = _read_state()
+    if not state:
+        return "", ""
+    return state["source_path"], state["source_fp"]
+
+
+def stale() -> bool:
+    """Whether the original source's GTK 4 styles changed since we applied."""
+    state = _read_state()
+    if not state or not state["source_path"] or not state["source_fp"]:
+        return False   # old state, or staleness unknown
+    source = paths.resolve_host_path(Path(state["source_path"]))
+    if not source.is_dir():
+        return False   # source gone; the installed copy still works
+    return themes.fingerprint(source / "gtk-4.0") != state["source_fp"]
 
 
 def broken() -> bool:
@@ -88,6 +130,15 @@ def foreign() -> bool:
     return not applied() and (paths.gtk4_config_dir() / "gtk.css").is_file()
 
 
+def incomplete() -> bool:
+    """Whether files recorded as installed are missing from ~/.config/gtk-4.0."""
+    state = _read_state()
+    if not state or not state["created"]:
+        return False
+    cfg = paths.gtk4_config_dir()
+    return any(not os.path.lexists(cfg / name) for name in state["created"])
+
+
 def _unpack_gresource(stage: Path) -> None:
     css_files = [p for p in stage.rglob("*.css") if p.is_file()]
     refs = set()
@@ -97,16 +148,20 @@ def _unpack_gresource(stage: Path) -> None:
         return
     bundle = stage / "gtk.gresource"
     if not bundle.is_file():
-        raise Gtk4Error("This theme's GTK 4 styles refer to files it doesn't include.")
+        raise Gtk4Error(_(
+            "This theme's GTK 4 styles refer to files it doesn't include."))
     from gi.repository import Gio, GLib
 
     try:
         resource = Gio.Resource.load(str(bundle))
     except GLib.Error as exc:
-        raise Gtk4Error(f"Couldn't read the theme's GTK 4 styles: {exc.message}") from exc
+        raise Gtk4Error(_(
+            "Couldn't read the theme's GTK 4 styles: {error}").format(
+                error=exc.message)) from exc
     prefix = posixpath.commonpath([posixpath.dirname(r) for r in refs]).rstrip("/")
     if not prefix:
-        raise Gtk4Error("This theme's GTK 4 styles are packed in a way that can't be unpacked.")
+        raise Gtk4Error(_(
+            "This theme's GTK 4 styles are packed in a way that can't be unpacked."))
 
     def walk(path: str):
         try:
@@ -131,7 +186,8 @@ def _unpack_gresource(stage: Path) -> None:
         dest.write_bytes(data)
         unpacked += 1
     if not unpacked:
-        raise Gtk4Error("This theme's GTK 4 styles are packed in a way that can't be unpacked.")
+        raise Gtk4Error(_(
+            "This theme's GTK 4 styles are packed in a way that can't be unpacked."))
     bundle.unlink()
     for path in (p for p in stage.rglob("*.css") if p.is_file()):
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -152,11 +208,23 @@ def _remove(directory: Path, names: list[str]) -> None:
             shutil.rmtree(path, ignore_errors=True)
 
 
-def apply(theme_name: str, theme_path: Path) -> None:
-    """Put a theme's GTK 4 styles in ~/.config/gtk-4.0."""
+def apply(theme_name: str, theme_path: Path, source_path: Path | None = None,
+          source_fp: str | None = None) -> None:
+    """Put a theme's GTK 4 styles in ~/.config/gtk-4.0.
+
+    ``source_path``/``source_fp`` record where the styles came from so
+    :func:`stale` can compare against the original source, not the copy.
+    """
+    theme_path = Path(theme_path)
+    if source_path is None:
+        source_path = theme_path
+    source_path = Path(source_path)
+    if source_fp is None:
+        source_fp = themes.fingerprint(source_path / "gtk-4.0")
     src_root = theme_path / "gtk-4.0"
     if not (src_root / "gtk.css").is_file():
-        raise Gtk4Error(f"“{theme_name}” has no styles for GTK 4 apps.")
+        raise Gtk4Error(_(
+            "“{name}” has no styles for GTK 4 apps.").format(name=theme_name))
     with tempfile.TemporaryDirectory(prefix="consistency-gtk4-") as tmp:
         stage = Path(tmp) / "gtk-4.0"
         try:
@@ -164,24 +232,66 @@ def apply(theme_name: str, theme_path: Path) -> None:
                             ignore=lambda d, names: [n for n in names
                                                      if not _within(Path(d) / n, theme_path)])
         except OSError as exc:
-            raise Gtk4Error(f"Couldn't read the theme's GTK 4 styles: {exc}") from exc
+            raise Gtk4Error(_(
+                "Couldn't read the theme's GTK 4 styles: {error}").format(
+                    error=exc)) from exc
         _unpack_gresource(stage)
-        _install(theme_name, stage)
+        _install(theme_name, stage, source_path, source_fp)
 
 
-def _install(theme_name: str, stage: Path) -> None:
+def _write_journal(cfg: Path, theme_name: str, processed: list[str]) -> None:
+    tmp = cfg / (INSTALLING + ".tmp")
+    tmp.write_text(json.dumps({"theme": theme_name, "processed": processed}),
+                   encoding="utf-8")
+    tmp.replace(cfg / INSTALLING)
+
+
+def _clear_journal(cfg: Path) -> None:
+    try:
+        (cfg / INSTALLING).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _recover_journal(cfg: Path) -> None:
+    """Remove files from an interrupted install so backups can be restored.
+
+    The journal lists only targets that were already moved aside (or were
+    absent) before their new file was written, so an unprocessed user file
+    is never removed.
+    """
+    try:
+        data = json.loads((cfg / INSTALLING).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    if isinstance(data, dict):
+        processed = [n for n in data.get("processed", []) if _plain_name(n)]
+        state = _read_state()
+        completed = (state is not None
+                     and data.get("theme") == state["theme"]
+                     and all(name in state["created"] for name in processed))
+        if not completed:
+            _remove(cfg, processed)
+    _clear_journal(cfg)
+
+
+def _install(theme_name: str, stage: Path, source_path: Path, source_fp: str) -> None:
     cfg = paths.gtk4_config_dir()
     try:
         cfg.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        raise Gtk4Error(f"Couldn't write to {cfg}: {exc}") from exc
+        raise Gtk4Error(_(
+            "Couldn't write to {path}: {error}").format(path=cfg, error=exc)) from exc
+    _recover_journal(cfg)   # finish any interrupted earlier install first
     backup = cfg / BACKUP
     state = _read_state()
     if state:   # replacing a theme of ours; the user's backup stays
         _remove(cfg, state["created"])
     created: list[str] = []
+    processed: list[str] = []
     moved: list[tuple[Path, Path]] = []
     try:
+        _write_journal(cfg, theme_name, processed)
         for entry in sorted(stage.iterdir()):
             if entry.name.startswith("."):
                 continue
@@ -193,27 +303,39 @@ def _install(theme_name: str, stage: Path) -> None:
                     dest = backup / f"{entry.name}.{time.strftime('%Y%m%d-%H%M%S')}"
                 target.rename(dest)
                 moved.append((dest, target))
+            # Record the target only after it is absent, before writing the
+            # new file, so recovery never removes an untouched user file.
+            processed.append(entry.name)
+            _write_journal(cfg, theme_name, processed)
             if entry.is_dir():
                 shutil.copytree(entry, target)
             else:
                 shutil.copy2(entry, target)
             created.append(entry.name)
         tmp = cfg / (STATE + ".tmp")
-        tmp.write_text(json.dumps({"theme": theme_name, "created": created}), encoding="utf-8")
+        tmp.write_text(json.dumps({
+            "theme": theme_name, "created": created,
+            "source_path": str(source_path), "source_fp": source_fp,
+        }), encoding="utf-8")
         tmp.replace(cfg / STATE)
+        _clear_journal(cfg)
     except OSError as exc:
-        _remove(cfg, created)
+        _remove(cfg, processed)
         for dest, original in reversed(moved):
             try:
-                dest.rename(original)
+                if not os.path.lexists(original):
+                    dest.rename(original)
             except OSError:
                 pass
-        raise Gtk4Error(f"Couldn't apply the theme to GTK 4 apps: {exc}") from exc
+        _clear_journal(cfg)
+        raise Gtk4Error(_(
+            "Couldn't apply the theme to GTK 4 apps: {error}").format(error=exc)) from exc
 
 
 def revert() -> None:
     """Remove our styles and put the user's own files back."""
     cfg = paths.gtk4_config_dir()
+    _recover_journal(cfg)
     state = _read_state()
     if state:
         _remove(cfg, state["created"])
@@ -227,3 +349,4 @@ def revert() -> None:
         except OSError:
             pass   # something we couldn't restore stays in the backup
     (cfg / STATE).unlink(missing_ok=True)
+    _clear_journal(cfg)

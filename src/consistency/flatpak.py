@@ -27,6 +27,7 @@ import shutil
 from pathlib import Path
 
 from . import APP_ID, paths
+from .i18n import _
 
 ENTRIES = ("xdg-data/themes:ro", "xdg-config/gtk-4.0:ro")
 SELF_ENTRIES = ("xdg-data/themes:create", "xdg-config/gtk-4.0:create")
@@ -83,7 +84,9 @@ def _load(path: Path):
         try:
             keyfile.load_from_file(str(path), GLib.KeyFileFlags.KEEP_COMMENTS)
         except GLib.Error as exc:
-            raise FlatpakError(f"Couldn't read Flatpak's settings: {exc.message}") from exc
+            raise FlatpakError(_(
+                "Couldn't read Flatpak's settings: {error}").format(
+                    error=exc.message)) from exc
     return keyfile
 
 
@@ -113,7 +116,8 @@ def _save(keyfile, path: Path, entries: list[str], drop_empty: bool = False) -> 
         tmp.write_text(keyfile.to_data()[0], encoding="utf-8")
         tmp.replace(path)
     except OSError as exc:
-        raise FlatpakError(f"Couldn't change Flatpak's settings: {exc}") from exc
+        raise FlatpakError(_(
+            "Couldn't change Flatpak's settings: {error}").format(error=exc)) from exc
 
 
 def shared() -> bool:
@@ -160,7 +164,8 @@ def repair_self() -> bool:
 
 def set_shared(on: bool) -> None:
     if os.environ.get("CONSISTENCY_NO_HOST_WRITES") == "1":
-        raise FlatpakError("Changing desktop settings is disabled (test mode).")
+        raise FlatpakError(_(
+            "Changing desktop settings is disabled (test mode)."))
     if on:   # first, so Consistency never loses its own access
         _set_self(True)
     keyfile = _load(global_file())

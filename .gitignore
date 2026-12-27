@@ -4,3 +4,5 @@ __pycache__/
 .claude/project-scope
 *.flatpak
 dist/
+.coverage
+tests/.coverage

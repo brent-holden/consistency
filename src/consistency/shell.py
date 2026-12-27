@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from .i18n import _
 from .settings import USER_THEME_UUID, SettingsError
 
 
@@ -37,9 +38,11 @@ class ShellExtensions:
         try:
             (ok,) = self._call("EnableExtension", "(b)")
         except Exception as exc:  # noqa: BLE001
-            raise SettingsError(f"Couldn't turn on User Themes: {exc}") from exc
+            raise SettingsError(_(
+                "Couldn't turn on User Themes: {error}").format(error=exc)) from exc
         if not ok:
-            raise SettingsError("GNOME Shell refused to turn on User Themes.")
+            raise SettingsError(_(
+                "GNOME Shell refused to turn on User Themes."))
 
 
 class FakeShell:
@@ -51,5 +54,5 @@ class FakeShell:
 
     def enable_user_theme(self) -> None:
         if self.status == "missing":
-            raise SettingsError("not installed")
+            raise SettingsError(_("not installed"))
         self.status = "active"

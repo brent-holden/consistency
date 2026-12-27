@@ -21,9 +21,10 @@ for job in $jobs; do
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
-  python3 python3-gi python3-pyflakes \
+  python3 python3-gi python3-pyflakes python3-coverage \
   gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-graphene-1.0 gir1.2-gdkpixbuf-2.0 \
   libglib2.0-bin libglib2.0-dev-bin dbus dbus-x11 \
+  dconf-gsettings-backend dconf-service gsettings-desktop-schemas \
   xvfb xauth desktop-file-utils appstream ca-certificates git >/dev/null
 mkdir /w && cd /src && git ls-files -z | xargs -0 cp --parents -t /w && cd /w
 echo "== Lint"
@@ -33,7 +34,12 @@ sed "s|@EXEC@|consistency|" data/io.github.brent_holden.Consistency.desktop > /t
 desktop-file-validate /tmp/io.github.brent_holden.Consistency.desktop
 appstreamcli validate --no-net data/io.github.brent_holden.Consistency.metainfo.xml
 echo "== Engine tests"
-(cd tests && python3 -W error -W "ignore::DeprecationWarning:gi.overrides" -W "ignore::DeprecationWarning:gi.events" -m unittest discover -s . -p "test_*.py")
+(cd tests && python3 -W error \
+  -W "ignore::DeprecationWarning:gi.overrides" \
+  -W "ignore::DeprecationWarning:gi.events" \
+  -m coverage run --branch --source=../src \
+  -m unittest discover -s . -p "test_*.py" -v &&
+  python3 -m coverage report -m)
 echo "== GUI test"
 tests/headless.sh python3 -I -W error -W "ignore::DeprecationWarning:gi.overrides" -W "ignore::DeprecationWarning:gi.events" tests/gui_test.py
 '

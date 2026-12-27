@@ -24,7 +24,8 @@ from consistency.settings import INTERFACE, USER_THEME_SCHEMA  # noqa: E402
 
 _ENV_KEYS = ("HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
              "CONSISTENCY_SYSTEM_SHARE", "HOST_XDG_DATA_HOME", "HOST_XDG_CONFIG_HOME",
-             "CONSISTENCY_NO_HOST_WRITES")
+             "CONSISTENCY_NO_HOST_WRITES", "DCONF_PROFILE", "GSETTINGS_BACKEND",
+             "QT_QPA_PLATFORMTHEME")
 
 
 class FakeHomeTest(unittest.TestCase):
@@ -38,7 +39,8 @@ class FakeHomeTest(unittest.TestCase):
             HOME=str(self.home), XDG_DATA_HOME=str(self.data),
             XDG_CONFIG_HOME=str(self.config), XDG_STATE_HOME=str(self.home / ".local/state"),
             CONSISTENCY_SYSTEM_SHARE=str(self.system))
-        for k in ("HOST_XDG_DATA_HOME", "HOST_XDG_CONFIG_HOME", "CONSISTENCY_NO_HOST_WRITES"):
+        for k in ("HOST_XDG_DATA_HOME", "HOST_XDG_CONFIG_HOME",
+                 "CONSISTENCY_NO_HOST_WRITES", "QT_QPA_PLATFORMTHEME"):
             os.environ.pop(k, None)
 
     def tearDown(self) -> None:

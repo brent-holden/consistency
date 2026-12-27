@@ -15,6 +15,7 @@ import subprocess
 from pathlib import Path
 
 from . import paths
+from .i18n import _
 
 
 class SettingsError(Exception):
@@ -90,12 +91,12 @@ class MemoryBackend:
 
     def get(self, schema: str, key: str) -> str:
         if (schema, key) not in self.values:
-            raise SettingsError(f"No such key “{key}”")
+            raise SettingsError(_("No such key “{key}”").format(key=key))
         return self.values[(schema, key)]
 
     def set(self, schema: str, key: str, value: str) -> None:
         if (schema, key) in self.fail_on:
-            raise SettingsError(f"refused {key}")
+            raise SettingsError(_("refused {key}").format(key=key))
         self.writes.append((schema, key, value))
         self.values[(schema, key)] = value
 

@@ -17,14 +17,71 @@ the theme in every place apps look for it and shows you what matches.
 | Electron (Slack, VS Code, Capacities…) | Nothing extra: they draw their title bar with GTK 3, so they follow it |
 | GTK 4 / libadwaita | Copies the theme's GTK 4 styles to `~/.config/gtk-4.0`, the only place they read. Themes that pack them in a `gtk.gresource` (WhiteSur, for one) are unpacked first, because GTK 4 can't load that from there and silently falls back. Anything of yours already there is backed up |
 | Flatpak | Adds `xdg-data/themes:ro` and `xdg-config/gtk-4.0:ro` to Flatpak's global user override. Themes in `/usr/share/themes` or `~/.themes`, which Flatpak apps can't see, are copied to `~/.local/share/themes` |
-| GNOME Shell | Sets the User Themes extension's theme, if the style has a Shell part (offers to turn the extension on) |
-| Icons, cursor | Sets `icon-theme` and `cursor-theme` |
-| Light or dark | Sets `color-scheme` to match a `…-Dark` or `…-Light` theme |
-| Qt | Not covered |
+| GNOME Shell | Sets the User Themes extension's theme when the style has a Shell part. Shell is an independent choice: changing style never resets it, and Fix All leaves it alone |
+| Icons, cursor | Sets `icon-theme` and `cursor-theme`; legacy themes in `~/.icons` are copied where Flatpak apps can see them |
+| Light or dark | Reads `theme_bg_color`/`theme_base_color` from the theme's CSS (including `gtk-dark.css` replacement and `prefers-color-scheme` media), falls back to `…-Dark`/`…-Light` names, and sets `color-scheme` |
+| Qt | Read-only guidance: reports `QT_QPA_PLATFORMTHEME`, qt5ct/qt6ct, or says what to install. In the Flatpak it only reports what the host makes visible |
+| Snap | Read-only guidance: Snap apps use theme snaps, which Consistency does not manage. In the Flatpak it says when it cannot inspect the host |
 
-Every change can be undone from the notification. If something stops
-matching (say you changed the theme in Tweaks), the Applies To list shows a
-warning and **Fix All** puts it right. Restart open apps to see a new theme.
+Every change can be undone from the notification or with **Undo Last Change**
+(Ctrl+Z). If something stops matching (say you changed the theme in Tweaks),
+the Applies To list shows a warning and **Fix All** puts it right. Restart open
+apps to see a new theme.
+
+## Live updates
+
+Consistency watches the theme folders, the GTK 4 config, dconf and Flatpak's
+overrides, so changes made in Tweaks or another tool show up without clicking
+Refresh. Changes are debounced, and a 60-second re-check catches anything the
+filesystem monitors missed (including creation of `~/.themes` or `~/.icons`).
+The usual reload when the window regains focus is still there as a fallback.
+
+## Flatpak sharing and copy maintenance
+
+Applying a theme or **Fix All** turns Flatpak sharing on when Flatpak is in use,
+so the **Flatpak Apps** switch is a manual override, not a persistent opt-out.
+Turning it off leaves the copies in place; they are inert while sharing is off.
+
+Copies made for Flatpak are recorded in `~/.local/state/consistency/copies.json`.
+They are never replaced or deleted by apply, Fix All, or undo. Two explicit,
+non-undoable maintenance actions manage them:
+
+- **Clean Up** removes unused copies whose content still matches what
+  Consistency recorded.
+- **Repair** refreshes stale copies from their original source and leaves
+  modified or blocked copies alone.
+
+Undo restores settings, GTK 4 styles, and Flatpak sharing, but leaves copies
+alone. Status checks use a metadata fingerprint for speed; maintenance always
+verifies content hashes before deleting or replacing anything. Icon status
+covers `index.theme` and `cursors`, so image-only icon edits are not detected
+as stale; maintenance still preserves those edits.
+
+## Command line
+
+The same engine is available without the GUI:
+
+```sh
+consistency status [--json]   # read-only; exit 0 when clean, 1 with problems
+consistency apply <theme>     # apply a GTK theme
+consistency fix               # fix what can be fixed; exit 1 if problems remain
+consistency dark on|off       # set the light/dark preference
+consistency --help
+consistency --version
+```
+
+Inside the Flatpak, run `flatpak run io.github.brent_holden.Consistency status`
+(and so on). All writes go through the same engine as the window; `status`
+never writes.
+
+For a user-managed "fix on login" setup, add your desktop's autostart entry
+for:
+
+```sh
+flatpak run io.github.brent_holden.Consistency fix
+```
+
+No autostart UI is installed by Consistency itself.
 
 ## Install
 
@@ -67,21 +124,66 @@ startup and asks you to restart it once.
 
 ```sh
 tests/ci.sh                                    # everything CI runs, in its containers
-cd tests && python3 -m unittest discover -s . -p 'test_*.py'   # engine only
-tests/headless.sh python3 -I tests/gui_test.py                  # the window only
+cd tests && python3 -W error \
+  -W "ignore::DeprecationWarning:gi.overrides" \
+  -W "ignore::DeprecationWarning:gi.events" \
+  -m coverage run --branch --source=../src \
+  -m unittest discover -s . -p 'test_*.py' -v && \
+  python3 -m coverage report -m                 # engine tests with coverage
+tests/headless.sh python3 -I tests/gui_test.py  # the window only
 ```
 
 `tests/ci.sh` runs exactly what GitHub's CI runs, in the same container
 images (with podman or docker): pyflakes, desktop entry and AppStream
-validation, the engine and GUI tests, and a Flatpak build against GNOME 51.
-Run it before pushing. In CI, Python warnings and GTK criticals fail the run.
+validation, the engine tests under coverage, the GUI tests, and a Flatpak
+build against GNOME 51. Run it before pushing. In CI, Python warnings and GTK
+criticals fail the run.
 
 Every test runs in a throwaway home folder with in-memory settings, a fake
-Shell and a fake Flatpak, so none of them change your desktop. The GUI test
-runs on a private headless display (mutter, or Xvfb) with empty GTK config
-folders, so your own theme can't affect it, and refuses to run any other
-way. `tests/headless.sh python3 -I tests/render_screenshot.py dark` redraws
+Shell and a fake Flatpak, so none of them change your desktop. The dconf
+integration test uses a private D-Bus session and dconf profile; it is skipped
+when `dbus-run-session`, `gsettings`, `dconf-service`, the GNOME interface
+schema, or the dconf GIO module is unavailable. The GUI test runs on a private
+headless display (mutter, or Xvfb) with empty GTK config folders, so your own
+theme can't affect it, and refuses to run any other way.
+`tests/headless.sh python3 -I tests/render_screenshot.py dark` redraws
 `docs/screenshot.png`.
+
+## Internationalization
+
+User-visible strings are marked with gettext in `src/consistency/i18n.py` and
+`po/POTFILES.in`. No catalogs are shipped yet. To start a translation:
+
+```sh
+xgettext --files-from=po/POTFILES.in --output=po/consistency.pot
+```
+
+Then create `po/<lang>.po` from the template and add the language to
+`po/LINGUAS`. The Flatpak does not install locale catalogs yet.
+
+## Flathub
+
+Consistency is **not published on Flathub**. The local manifest
+(`flatpak/io.github.brent_holden.Consistency.yml`) uses `type: dir` sources
+(`../src`, `../data`, and `consistency.sh`) and cannot be submitted as-is.
+
+For a Flathub submission, the manifest must live at the repository root and
+the local sources must be replaced with the git checkout:
+
+```yaml
+# In the Flathub manifest, replace the three local dir/file sources with:
+sources:
+  - type: git
+    url: https://github.com/brent-holden/consistency.git
+    tag: v0.2.0        # once released; or commit: <full sha>
+```
+
+Because the Flathub manifest lives at the repository root, its build commands
+must reference `src/`, `data/`, and `flatpak/consistency.sh` from the
+checkout. The dconf archive module stays. Submission would mean forking
+`flathub/flathub`, adding the rewritten manifest, verifying ownership of
+`io.github.brent_holden.Consistency`, opening a PR, and justifying the
+documented permissions. None of that has been done.
 
 ## License
 

@@ -9,6 +9,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio  # noqa: E402
 
 from . import APP_ID, __version__  # noqa: E402
+from .i18n import _  # noqa: E402
 
 
 class Application(Adw.Application):
@@ -22,6 +23,7 @@ class Application(Adw.Application):
         quit_action.connect("activate", lambda *_: self.quit())
         self.add_action(quit_action)
         self.set_accels_for_action("app.quit", ["<Control>q"])
+        self.set_accels_for_action("win.undo", ["<Control>z"])
 
     def do_activate(self) -> None:
         from .window import Window
@@ -38,7 +40,8 @@ class Application(Adw.Application):
             application_icon=APP_ID,
             developer_name="Brent Holden",
             version=__version__,
-            comments="One theme for every app: GTK 3, GTK 4, Electron, Flatpak and the Shell.",
+            comments=_("One theme for every app: GTK 3, GTK 4, Electron, Flatpak "
+                       "and the Shell."),
             website="https://github.com/brent-holden/consistency",
             license_type=gi.repository.Gtk.License.GPL_3_0,
         )

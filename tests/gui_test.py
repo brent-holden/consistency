@@ -14,6 +14,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from util import FakeFlatpak, FakeHomeTest, memory_settings  # noqa: E402
@@ -26,10 +27,11 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib  # noqa: E402
+from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from consistency import gtk4  # noqa: E402
 from consistency.engine import Engine  # noqa: E402
+from consistency.monitor import Watcher  # noqa: E402
 from consistency.settings import INTERFACE, Settings  # noqa: E402
 from consistency.shell import FakeShell  # noqa: E402
 from consistency.window import Window  # noqa: E402
@@ -62,7 +64,7 @@ class WindowTest(FakeHomeTest):
         self.flatpak = FakeFlatpak()
         self.shell = FakeShell("active")
         self.engine = Engine(Settings(self.backend), self.shell, self.flatpak)
-        self.win = Window(APP, engine=self.engine)
+        self.win = Window(APP, engine=self.engine, live_updates=False)
         self.win.present()
         self.idle()
 
@@ -166,7 +168,8 @@ class WindowTest(FakeHomeTest):
         self.assertEqual(self.flatpak.repairs, 1)
         flatpak = FakeFlatpak(shared=True)
         flatpak.locked_out = True
-        win = Window(APP, engine=Engine(Settings(self.backend), self.shell, flatpak))
+        win = Window(APP, engine=Engine(Settings(self.backend), self.shell, flatpak),
+                     live_updates=False)
         spin(lambda: win._loaded and not win._busy)
         self.assertTrue(win._restart_banner.get_revealed())
         win.destroy()
@@ -178,6 +181,201 @@ class WindowTest(FakeHomeTest):
         self.assertFalse(self.win.shell_row.get_visible())
         self.assertTrue(self.win.shell_off_row.get_visible())
         self.assertEqual(self.win._shell_button.get_label(), "Get Extension")
+
+    def test_shell_default_label_has_no_leading_space(self) -> None:
+        self.assertEqual(self.win.shell_row.get_model().get_string(0), "Default")
+
+    def test_status_row_absent_from_status_is_hidden(self) -> None:
+        self.assertIn("qt", self.win.status_rows)
+        original = self.engine.status
+        self.engine.status = lambda cur=None: [c for c in original(cur)
+                                               if c.key != "qt"]
+        self.win.reload()
+        self.idle()
+        self.assertFalse(self.win.status_rows["qt"][0].get_visible())
+
+    def test_flatpak_switch_and_copy_maintenance(self) -> None:
+        self.make_style("Sys-Dark", root=self.system / "themes")
+        self.engine.refresh()
+        self.engine.apply_style("Sys-Dark")
+        self.win.reload()
+        self.idle()
+        self.assertTrue(self.win.flatpak_row.get_visible())
+        self.assertTrue(self.win.copies_row.get_visible())
+        self.assertTrue((self.user_themes / "Sys-Dark").is_dir())
+
+        self.win.flatpak_row.set_active(False)
+        self.idle()
+        self.assertFalse(self.flatpak.shared())
+        self.assertTrue((self.user_themes / "Sys-Dark").is_dir())
+
+        self.engine.apply_style("Adwaita")
+        self.win.reload()
+        self.idle()
+        self.win._cleanup_button.emit("clicked")
+        self.idle()
+        self.assertFalse((self.user_themes / "Sys-Dark").exists())
+        self.assertFalse(self.win.copies_row.get_visible())
+
+    def test_repair_button_refreshes_copy(self) -> None:
+        self.make_style("Sys-Dark", root=self.system / "themes")
+        self.engine.refresh()
+        self.engine.apply_style("Sys-Dark")
+        source = self.system / "themes" / "Sys-Dark" / "gtk-3.0" / "gtk.css"
+        source.write_text("/* updated source */")
+        self.win.reload()
+        self.idle()
+        self.win._repair_button.emit("clicked")
+        self.idle()
+        self.assertEqual(
+            (self.user_themes / "Sys-Dark" / "gtk-3.0" / "gtk.css").read_text(),
+            "/* updated source */")
+
+    def test_undo_action_enable_and_disable(self) -> None:
+        self.assertFalse(self.win._undo_action.get_enabled())
+        self.win.style_row.set_selected(self.win.style_row.names.index("Fluent-Dark"))
+        self.idle()
+        self.assertTrue(self.win._undo_action.get_enabled())
+        self.win.undo(self.win.last_change)
+        self.idle()
+        self.assertFalse(self.win._undo_action.get_enabled())
+        self.assertIsNone(self.win.last_change)
+
+    def test_stale_toast_undo_does_not_clobber_newer_change(self) -> None:
+        self.win.style_row.set_selected(self.win.style_row.names.index("Fluent-Dark"))
+        self.idle()
+        first = self.win.last_change
+        self.win.style_row.set_selected(self.win.style_row.names.index("Plain"))
+        self.idle()
+        self.win._undo_from_toast(first)
+        self.idle()
+        self.assertEqual(self.setting("gtk-theme"), "Plain")
+        self.assertIsNotNone(self.win.last_change)
+        self.assertTrue(self.win._undo_action.get_enabled())
+
+    def test_sharing_toggle_cannot_be_undone_by_ctrl_z(self) -> None:
+        self.flatpak._shared = True
+        self.win.reload()
+        self.idle()
+        self.win.style_row.set_selected(self.win.style_row.names.index("Fluent-Dark"))
+        self.idle()
+        stale = self.win.last_change
+        self.assertTrue(self.win._undo_action.get_enabled())
+        self.win.flatpak_row.set_active(False)
+        self.idle()
+        self.assertFalse(self.flatpak.shared())
+        self.assertFalse(self.win._undo_action.get_enabled())
+        self.win.activate_action("win.undo", None)   # what Ctrl+Z does
+        self.idle()
+        self.win._undo_from_toast(stale)             # an old toast
+        self.idle()
+        self.assertFalse(self.flatpak.shared())
+        self.assertEqual(self.setting("gtk-theme"), "Fluent-Dark")
+
+    def test_preview_visibility_follows_literal_colors(self) -> None:
+        # The default style has Adwaita-ish swatches.
+        self.assertTrue(self.win.preview_row.get_visible())
+        self.win.style_row.set_selected(self.win.style_row.names.index("Fluent-Dark"))
+        self.idle()
+        self.assertFalse(self.win.preview_row.get_visible())
+        self.make_style("Literal")
+        self.write(self.user_themes / "Literal" / "gtk-3.0" / "gtk.css",
+                   "@define-color theme_bg_color #123456;")
+        self.engine.refresh()
+        self.win.reload()
+        self.idle()
+        self.win.style_row.set_selected(self.win.style_row.names.index("Literal"))
+        self.idle()
+        self.assertTrue(self.win.preview_row.get_visible())
+
+    def test_status_icons_and_swatches_have_accessible_labels(self) -> None:
+        icons = {key: icon for key, (_row, icon) in self.win.status_rows.items()}
+        swatches = list(self.win._swatches)
+        image_calls = []
+        area_calls = []
+        real_image = Gtk.Image.update_property
+        real_area = Gtk.Box.update_property
+
+        def image_spy(widget, properties, values):
+            image_calls.append((widget, list(properties), list(values)))
+            return real_image(widget, properties, values)
+
+        def area_spy(widget, properties, values):
+            area_calls.append((widget, list(properties), list(values)))
+            return real_area(widget, properties, values)
+
+        with mock.patch.object(Gtk.Image, "update_property", image_spy), \
+                mock.patch.object(Gtk.Box, "update_property", area_spy):
+            self.win.reload()
+            self.idle()
+
+        labelled_icons = {widget for widget, props, values in image_calls
+                          if Gtk.AccessibleProperty.LABEL in props
+                          and values and values[0]}
+        for key, icon in icons.items():
+            self.assertIn(icon, labelled_icons, key)
+        labelled_swatches = {widget for widget, props, values in area_calls
+                             if Gtk.AccessibleProperty.LABEL in props
+                             and values and values[0]}
+        for index, swatch in enumerate(swatches):
+            self.assertIn(swatch, labelled_swatches, index)
+
+    def test_swatches_do_not_need_cairo(self) -> None:
+        """Regression: a DrawingArea draw func needs pycairo's foreign-struct
+        converter, which CI and the Flatpak runtime may not have, so the
+        swatches rendered blank there.  They must be CSS-colored widgets."""
+        import inspect
+
+        from consistency import window as window_mod
+        source = inspect.getsource(window_mod)
+        self.assertNotIn("set_draw_func", source)
+        self.assertNotIn("DrawingArea", source)
+        self.assertEqual(len(self.win._swatches), 6)
+        for swatch in self.win._swatches:
+            self.assertNotIsInstance(swatch, Gtk.DrawingArea)
+            self.assertTrue(swatch.has_css_class("swatch"))
+
+    def test_live_updates_notice_theme_edits(self) -> None:
+        self.engine.apply_style("Fluent-Dark")
+        win = Window(APP, engine=self.engine, live_updates=True)
+        win.present()
+        spin(lambda: win._loaded and not win._busy)
+        self.assertEqual(win.status_rows["gtk4"][1].get_icon_name(),
+                         "object-select-symbolic")
+        (self.user_themes / "Fluent-Dark" / "gtk-4.0" / "gtk.css").write_text(
+            "/* edited in place */")
+        spin(lambda: win.status_rows["gtk4"][1].get_icon_name()
+             == "dialog-warning-symbolic")
+        win.fix_button.emit("clicked")
+        spin(lambda: win.status_rows["gtk4"][1].get_icon_name()
+             == "object-select-symbolic")
+        win.destroy()
+
+
+class WatcherTest(FakeHomeTest):
+    def test_replaced_directory_is_rearmed(self) -> None:
+        target = self.user_themes / "Watched"
+        target.mkdir(parents=True)
+        (target / "file.css").write_text("/* one */")
+        events = []
+        watcher = Watcher(lambda: events.append(True))
+        try:
+            watcher.set_paths([target])
+            replacement = self.user_themes / "Replacement"
+            replacement.mkdir()
+            (replacement / "file.css").write_text("/* two */")
+            backup = self.user_themes / "Backup"
+            os.replace(target, backup)
+            os.replace(replacement, target)
+            watcher.set_paths([target])
+            ctx = GLib.MainContext.default()
+            for _ in range(20):
+                ctx.iteration(False)
+            events.clear()
+            (target / "file.css").write_text("/* three */")
+            spin(lambda: bool(events), timeout=5)
+        finally:
+            watcher.close()
 
 
 if __name__ == "__main__":
