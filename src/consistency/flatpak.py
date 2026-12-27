@@ -10,6 +10,12 @@ access to both, in Flatpak's global user override (what ``flatpak override
 --user --filesystem=…`` writes), fixes that: Flatpak mirrors them into each
 app's own data and config folders, which is where GTK looks.
 
+~/.config/gtk-3.0 is deliberately not shared: Flatpak only mirrors whole
+folders into an app's config folder, and that one also holds GTK 3
+bookmarks.  So Flatpak GTK 3/Electron apps never see settings.ini and can't
+follow Dark Style for a theme with separate light and dark files; a named
+variant (Orchis-Dark) works everywhere.
+
 Only the ``filesystems`` key is edited: our two entries are added (replacing
 any other entry for the same folders, such as a "!" that blocks them) or
 removed, and everything else in the file is kept.

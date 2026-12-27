@@ -14,7 +14,11 @@ round grey buttons on Files:
   ~/.local/share/themes and ~/.config/gtk-4.0 with them (see flatpak.py),
   and they can never see themes in /usr/share/themes or ~/.themes, so
   those are copied into ~/.local/share/themes.
-* libadwaita apps and portals follow the light/dark preference.
+* libadwaita apps and portals follow the light/dark preference, but GTK 3
+  and Electron apps pick a theme's dark variant from
+  gtk-application-prefer-dark-theme in ~/.config/gtk-3.0/settings.ini
+  (see settings_ini.py), and GTK 4 only ever loads the one gtk.css in
+  ~/.config/gtk-4.0, so the matching variant is installed there.
 * GNOME Shell needs the User Themes extension.
 
 :class:`Engine` sets all of them together, and :meth:`Engine.status`
@@ -32,7 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import flatpak as flatpak_mod
-from . import gtk4, paths, qt, snap, themes
+from . import gtk4, paths, qt, settings_ini, snap, themes
 from .i18n import _
 from .settings import Settings, SettingsError
 from .shell import ShellExtensions
@@ -101,6 +105,12 @@ class Current:
     gtk4: str               # theme whose GTK 4 styles we put in place
     flatpak_available: bool
     flatpak_shared: bool
+    # What GTK 3 / GTK 4 read from their settings.ini, and which variant of
+    # the GTK 4 styles is installed (see gtk4.applied_variant()).
+    gtk3_prefer_dark: bool = False
+    gtk4_prefer_dark: bool = False
+    gtk4_variant: str = "light"
+    gtk4_variant_limited: bool = False
 
     @property
     def dark(self) -> bool:
@@ -117,6 +127,10 @@ class Engine:
         self._css_cache: dict[tuple[str, bool], dict[str, str]] = {}
         self._copy_identity_cache: dict[tuple[str, str], bool] = {}
         self._copy_state_cache: dict[str, str] = {}
+        # Parsed CSS keyed by (path, mtime_ns, size, ...): status runs often.
+        self._css_file_cache: dict[tuple, dict[str, str]] = {}
+        # settings.ini errors from the last write, reported while still wrong.
+        self._settings_ini_errors: dict[str, str] = {}
         self.installed = self._discover()
 
     # --- reading ---------------------------------------------------------
@@ -125,6 +139,8 @@ class Engine:
         self._css_cache = {}
         self._copy_identity_cache = {}
         self._copy_state_cache = {}
+        self._css_file_cache = {}
+        gtk4.clear_cache()
         self.installed = self._discover()
         return self.installed
 
@@ -141,6 +157,10 @@ class Engine:
             gtk4=gtk4.applied(),
             flatpak_available=available,
             flatpak_shared=available and self.flatpak.shared(),
+            gtk3_prefer_dark=settings_ini.prefer_dark("gtk3"),
+            gtk4_prefer_dark=settings_ini.prefer_dark("gtk4"),
+            gtk4_variant=gtk4.applied_variant(),
+            gtk4_variant_limited=gtk4.variant_limited(),
         )
 
     def _colors_for(self, theme: themes.Theme, dark: bool) -> dict[str, str]:
@@ -161,6 +181,95 @@ class Engine:
         if light and dark and light != dark:
             return None   # dual-variant: leave the user's choice alone
         return light or dark or name_scheme
+
+    # --- which light/dark variant each toolkit really shows ---------------
+
+    def _file_colors(self, path: Path, dark: bool, media: bool,
+                     root: Path) -> dict[str, str]:
+        try:
+            info = path.stat()
+        except OSError:
+            return {}
+        key = (str(path), info.st_mtime_ns, info.st_size, dark, media, str(root))
+        if key not in self._css_file_cache:
+            self._css_file_cache[key] = themes.css_file_colors(path, dark, media, root)
+        return self._css_file_cache[key]
+
+    def _variant_colors(self, directory: Path, dark: bool,
+                        media: bool) -> dict[str, str]:
+        chosen = directory / "gtk-dark.css"
+        if not (dark and chosen.is_file()):
+            chosen = directory / "gtk.css"
+        return self._file_colors(chosen, dark, media, directory.parent)
+
+    def _variant_pair(self, directory: Path, name: str,
+                      media: bool) -> tuple[str, str, bool]:
+        """(light scheme, dark scheme, has a dark variant) of a toolkit
+        folder.  ``media=False`` reads it like GTK 3, which ignores
+        prefers-color-scheme media queries and only swaps in gtk-dark.css."""
+        base = themes.scheme_from_colors(self._variant_colors(directory, False, media))
+        dark = themes.scheme_from_colors(self._variant_colors(directory, True, media))
+        named = scheme_for(name)
+        dark_file = (directory / "gtk-dark.css").is_file()
+        if base is None:
+            base = named or "default"
+        if dark is None:
+            dark = named or ("prefer-dark" if dark_file else base)
+        return base, dark, dark_file or (media and dark != base)
+
+    def _installed_gtk4_scheme(self, cur: Current, base: str, dark: str) -> str:
+        """The scheme GTK 4 apps get from the installed gtk.css."""
+        cfg = paths.gtk4_config_dir()
+        found = themes.scheme_from_colors(
+            self._file_colors(cfg / "gtk.css", cur.dark, True, cfg))
+        if found:
+            return found
+        return dark if cur.gtk4_variant == "dark" else base
+
+    def _split_state(self, cur: Current, theme: themes.Theme | None) -> dict:
+        """Whether GTK 3 / GTK 4 show a different variant than the desktop.
+
+        ``*_problem`` can be repaired (settings.ini, or reinstalling the
+        other GTK 4 variant); ``*_limited`` means the theme has no such
+        variant for that toolkit, which is advice, never a Fix All loop.
+        """
+        want = "prefer-dark" if cur.dark else "default"
+        default = _is_default(cur.style) or theme is None
+        if default:
+            g3_base, g3_dark, g3_has = "default", "prefer-dark", True
+        else:
+            g3_base, g3_dark, g3_has = self._variant_pair(
+                theme.path / "gtk-3.0", theme.name, media=False)
+        g3_selected = g3_dark if (cur.gtk3_prefer_dark and g3_has) else g3_base
+        g3_can = want == g3_base or (g3_has and want == g3_dark)
+        result = {"g3_problem": g3_can and g3_selected != want,
+                  "g3_limited": not g3_can and g3_selected != want,
+                  "g4_problem": False, "g4_limited": False,
+                  "g4_unsaved": False}
+        if default or not theme.has_gtk4 or cur.gtk4 != cur.style:
+            return result   # GTK 4 follows color-scheme, or is reported as gtk4
+        g4_base, g4_dark, g4_has = self._variant_pair(
+            theme.path / "gtk-4.0", theme.name, media=True)
+        installed = self._installed_gtk4_scheme(cur, g4_base, g4_dark)
+        g4_can = want == g4_base or (g4_has and want == g4_dark)
+        if cur.gtk4_variant_limited and want == "prefer-dark" and want != g4_base:
+            g4_can = False   # the dark file can't be installed safely
+        result["g4_problem"] = g4_can and installed != want
+        result["g4_limited"] = not g4_can and installed != want
+        if result["g4_problem"] and gtk4.css_modified() and not gtk4.backup_possible():
+            # Repairing means replacing a gtk.css the user changed, and it
+            # can't be saved first: Fix All won't do it, so it's advice.
+            result["g4_problem"] = False
+            result["g4_unsaved"] = True
+        return result
+
+    def _gtk3_dual_variant(self, theme: themes.Theme) -> bool:
+        """A theme whose GTK 3 dark look comes only from gtk-dark.css."""
+        directory = theme.path / "gtk-3.0"
+        if not (directory / "gtk-dark.css").is_file():
+            return False
+        base, dark, _has = self._variant_pair(directory, theme.name, media=False)
+        return base != dark
 
     def watch_paths(self, cur: Current) -> list[Path]:
         """Files/directories whose changes should trigger a reload.
@@ -189,7 +298,8 @@ class Engine:
 
         for directory in (paths.themes_dir(), paths.icons_dir(),
                           paths.legacy_themes_dir(), paths.legacy_icons_dir(),
-                          paths.gtk4_config_dir(), paths.config_home() / "dconf",
+                          paths.gtk4_config_dir(), paths.gtk3_config_dir(),
+                          paths.config_home() / "dconf",
                           paths.flatpak_overrides_dir()):
             if directory.is_dir():
                 add(directory)
@@ -226,7 +336,8 @@ class Engine:
             except (OSError, RuntimeError, ValueError):
                 continue
         for directory in (paths.themes_dir(), paths.icons_dir(),
-                          paths.gtk4_config_dir(), paths.config_home() / "dconf",
+                          paths.gtk4_config_dir(), paths.gtk3_config_dir(),
+                          paths.config_home() / "dconf",
                           paths.flatpak_overrides_dir()):
             if directory.exists():
                 continue
@@ -265,6 +376,8 @@ class Engine:
         """Everything :meth:`restore` needs to undo a change."""
         snap = self.settings.snapshot()
         snap["gtk4"] = gtk4.applied()
+        snap["gtk4_variant"] = gtk4.applied_variant()
+        snap["settings_ini"] = settings_ini.snapshot()
         snap["flatpak_available"] = self.flatpak.available()
         snap["flatpak_shared"] = snap["flatpak_available"] and self.flatpak.shared()
         return snap
@@ -876,7 +989,11 @@ class Engine:
             # The default style must never apply a non-default theme that
             # happens to be named Adwaita.
             theme = None if _is_default(cur.style) else self.installed.style(cur.style)
-            self._apply_gtk4(theme, force_apply=True)
+            # A theme that ships settings.ini can replace ours: record the
+            # original first and put the key back afterwards.
+            self._prepare_dark_setting()
+            self._apply_gtk4(theme, dark=cur.dark, force_apply=True)
+            self._sync_dark_setting(cur.dark)
             self.refresh()
         return repaired, skipped
 
@@ -955,9 +1072,14 @@ class Engine:
             same_path = False
         return not same_path or state_fp != expected_fp
 
-    def _apply_gtk4(self, theme: themes.Theme | None,
+    def _apply_gtk4(self, theme: themes.Theme | None, dark: bool | None = None,
                     force_apply: bool = False, forget_copy: bool = True) -> None:
         """Apply a theme's GTK 4 styles, resolving the original source.
+
+        ``dark`` is the effective light/dark choice the caller just decided
+        (never re-read from gsettings, whose errors would mean "light");
+        it picks the variant installed as gtk.css.  Only direct callers that
+        don't know it may omit it.
 
         ``force_apply`` is set when the current copy was replaced/recreated
         or its identity was forgotten (B1): an unchanged source fingerprint
@@ -966,6 +1088,8 @@ class Engine:
         ``forget_copy=False`` is used by undo, which must not write
         copies.json.
         """
+        if dark is None:
+            dark = self.settings.get("scheme") == "prefer-dark"
         pending = self._gtk4_pending()
         if pending:
             force_apply = True
@@ -1014,12 +1138,31 @@ class Engine:
                 current_source_fp = self._copy_fingerprint("themes", source_path)
                 record_source_fp = record.get("source_fp") if record else None
                 copy_is_current = record is None or record_source_fp == current_source_fp
-                if (force_apply or gtk4.applied() != theme.name or gtk4.broken()
-                        or gtk4.incomplete()
-                        or (gtk4.stale() and copy_is_current)):
+                reapply = (force_apply or gtk4.applied() != theme.name
+                           or gtk4.broken() or gtk4.incomplete()
+                           or (gtk4.stale() and copy_is_current))
+                if not reapply:
+                    # Our own install of this theme: the other light/dark
+                    # variant, or a missing/outdated compatibility layer.
+                    # Both replace gtk.css, so a changed one is saved first;
+                    # if that fails, leave it (status reports it as info).
+                    variant_mismatch = (
+                        not gtk4.variant_limited()
+                        and gtk4.applied_variant()
+                        != gtk4.desired_variant(theme.path, dark))
+                    if variant_mismatch or gtk4.needs_compat_repair():
+                        reapply = gtk4.backup_installed_css()
+                elif gtk4.applied():
+                    gtk4.backup_installed_css()   # best effort: keep user edits
+                if reapply:
+                    # A file we generated (only our key) must never be backed
+                    # up as the user's, nor stand in the way of putting the
+                    # user's own backed-up settings.ini back; the key is
+                    # written again afterwards.  Anything else is gtk4's.
+                    settings_ini.discard_generated("gtk4")
                     self._mark_gtk4_pending(theme.name)
                     gtk4.apply(theme.name, theme.path, source_path=source_path,
-                               source_fp=source_fp)
+                               source_fp=source_fp, dark=dark)
                     self._clear_gtk4_pending()
                     if forget_after:
                         self._forget_copy_record("themes", theme.name)
@@ -1031,12 +1174,30 @@ class Engine:
                         or pending or identity_failed):
                     self._mark_gtk4_pending(
                         theme.name if theme is not None else themes.DEFAULT_STYLE)
+                    gtk4.backup_installed_css()   # best effort: keep user edits
+                    # A file we generated must never block restoring the
+                    # user's own settings.ini from the backup.
+                    settings_ini.discard_generated("gtk4")
                     gtk4.revert()
                     self._clear_gtk4_pending()
                 if forget_after:
                     self._forget_copy_record("themes", theme.name)
         except gtk4.Gtk4Error as exc:
             raise ApplyError(str(exc)) from exc
+
+    def _prepare_dark_setting(self) -> None:
+        """Record the settings.ini originals before anything changes them."""
+        self._settings_ini_errors = dict(settings_ini.prepare())
+
+    def _sync_dark_setting(self, dark: bool) -> None:
+        """Make settings.ini say ``dark`` for GTK 3 and Electron apps.
+
+        Never raises: a read-only or symlinked file must not roll back the
+        GTK 4 work; status reports it while the value is still wrong.
+        """
+        errors = dict(self._settings_ini_errors)
+        errors.update(settings_ini.apply(dark))
+        self._settings_ini_errors = errors
 
     def _set(self, role: str, value: str) -> None:
         current = self.settings.get(role)
@@ -1077,21 +1238,28 @@ class Engine:
 
         Returns what to pass to :meth:`restore` to undo it.
         """
+        cur = self.current()
+
         def work():
+            self._prepare_dark_setting()
             if _is_default(name):
                 self._set("style", "")
-                self._apply_gtk4(None)
+                self._apply_gtk4(None, dark=False)
                 self._set("scheme", "default")
+                self._sync_dark_setting(False)
                 return
             theme = self.installed.style(name)
             if theme is None:
                 raise ApplyError(_("“{name}” isn't installed.").format(name=name))
             theme, created = self._visible_style_with_status(theme)
             self._set("style", theme.name)
-            self._apply_gtk4(theme, force_apply=created)
+            # The scheme first: it decides which GTK 4 variant is installed.
             scheme = self._scheme_for(theme)
             if scheme:
                 self._set("scheme", scheme)
+            dark = scheme == "prefer-dark" if scheme else cur.dark
+            self._apply_gtk4(theme, dark=dark, force_apply=created)
+            self._sync_dark_setting(dark)
             if "shell" in theme.kinds and self.shell.user_theme_status() == "active":
                 self._set("shell", theme.name)
             self._share_with_flatpak()
@@ -1133,7 +1301,26 @@ class Engine:
         return self._guarded(lambda: self._set("shell", name))
 
     def set_dark(self, dark: bool) -> dict:
-        return self._guarded(lambda: self._set("scheme", "prefer-dark" if dark else "default"))
+        """Turn Dark Style on or off for every app: color-scheme, the GTK 4
+        variant in ~/.config/gtk-4.0 and settings.ini for GTK 3/Electron."""
+        dark = bool(dark)
+        cur = self.current()
+
+        def work():
+            self._prepare_dark_setting()
+            self._set("scheme", "prefer-dark" if dark else "default")
+            # Swap the installed GTK 4 variant only for our own install of
+            # the selected, installed theme.  Anything else (a missing theme,
+            # foreign styles, leftovers) is Fix All's job, not a side effect
+            # of the switch.
+            theme = None if _is_default(cur.style) else self.installed.style(cur.style)
+            if theme is not None and theme.has_gtk4 and gtk4.applied() == theme.name:
+                self._apply_gtk4(theme, dark=dark)
+            self._sync_dark_setting(dark)
+
+        before = self._guarded(work)
+        self.refresh()
+        return before
 
     def restore(self, snap: dict) -> None:
         """Put back a :meth:`snapshot`."""
@@ -1147,11 +1334,16 @@ class Engine:
                 and self.settings.get("shell") != snap["shell"]):
             self.settings.set("shell", snap["shell"])
         if "gtk4" in snap and (snap["gtk4"] != gtk4.applied()
+                               or snap.get("gtk4_variant", "light")
+                               != gtk4.applied_variant()
                                or self._gtk4_pending()):
             theme = self.installed.style(snap["gtk4"]) if snap["gtk4"] else None
             # Undo restores settings/GTK4/sharing only; it must not write
             # copies.json, even when the copy's identity changed.
-            self._apply_gtk4(theme, forget_copy=False)
+            self._apply_gtk4(theme, dark=snap.get("scheme") == "prefer-dark",
+                             forget_copy=False)
+        if "settings_ini" in snap:
+            settings_ini.restore(snap["settings_ini"])
         if snap.get("flatpak_available") and self.flatpak.available():
             want_shared = bool(snap.get("flatpak_shared"))
             if self.flatpak.shared() != want_shared:
@@ -1180,16 +1372,20 @@ class Engine:
                     raise ApplyError(message.format(name=name))
             # apply_style's pieces, inside this one guard.  Shell is the
             # user's independent choice; Fix All never writes it.
+            self._prepare_dark_setting()
+            dark = cur.dark
             if _is_default(cur.style):
-                self._apply_gtk4(None)
+                self._apply_gtk4(None, dark=dark)
             else:
                 theme, created = self._visible_style_with_status(
                     self.installed.style(cur.style))
                 self._set("style", theme.name)
-                self._apply_gtk4(theme, force_apply=created)
                 scheme = self._scheme_for(theme)
                 if scheme:
                     self._set("scheme", scheme)
+                    dark = scheme == "prefer-dark"
+                self._apply_gtk4(theme, dark=dark, force_apply=created)
+            self._sync_dark_setting(dark)
             for finder, name in ((self.installed.icon_theme, cur.icons),
                                  (self.installed.cursor, cur.cursor)):
                 theme = finder(name)
@@ -1279,8 +1475,7 @@ class Engine:
             checks.append(Check("gtk4", _("GTK 4 apps"), "problem",
                                 _("They use {what}").format(what=what)))
         else:
-            checks.append(Check("gtk4", _("GTK 4 apps"), "ok",
-                                _("“{name}”").format(name=cur.style)))
+            checks.append(self._gtk4_compat_check(cur))
 
         gtk3_ok = checks[0].state == "ok"
         checks.append(Check("electron", _("Electron apps"),
@@ -1314,6 +1509,22 @@ class Engine:
                 checks.append(Check("flatpak", _("Flatpak apps"), "problem", _(
                     "“{name}” is in a folder Flatpak apps can't see"
                 ).format(name=cur.style)))
+            elif cur.dark and theme is not None and self._gtk3_dual_variant(theme):
+                # Flatpak GTK 3/Electron apps read settings.ini from their
+                # own config folder, which Consistency doesn't share, so a
+                # theme's separate dark file never reaches them.
+                named = next((t.name for t in (self.installed.style(theme.name + suffix)
+                                               for suffix in ("-Dark", "-dark"))
+                              if t is not None), None)
+                if named:
+                    detail = _("Flatpak GTK 3 and Electron apps can't follow Dark "
+                               "Style with “{name}” and stay light; pick “{dark}” "
+                               "to make them match").format(name=theme.name, dark=named)
+                else:
+                    detail = _("Flatpak GTK 3 and Electron apps can't follow Dark "
+                               "Style with “{name}” and stay light").format(
+                                   name=theme.name)
+                checks.append(Check("flatpak", _("Flatpak apps"), "info", detail))
             else:
                 checks.append(Check("flatpak", _("Flatpak apps"), "ok",
                                     _("They see your GTK theme")))
@@ -1364,22 +1575,95 @@ class Engine:
                                 _("“{name}” (set separately)").format(name=cur.shell)
                                 if cur.shell else _("Default (set separately)")))
 
-        want = None if default or theme is None else self._scheme_for(theme)
-        if want and want != cur.scheme:
-            checks.append(Check("scheme", _("Light or dark"), "problem", _(
-                "“{name}” is a {variant} theme, but the desktop prefers {other}"
-            ).format(name=cur.style,
-                     variant=_("dark") if want == "prefer-dark" else _("light"),
-                     other=_("dark") if cur.dark else _("light"))))
-        else:
-            checks.append(Check("scheme", _("Light or dark"), "ok",
-                                _("Dark") if cur.dark else _("Light")))
+        checks.append(self._scheme_check(cur, theme))
 
         qt_state, qt_detail = qt.status()
         checks.append(Check("qt", _("Qt apps"), qt_state, qt_detail))
         snap_state, snap_detail = snap.status()
         checks.append(Check("snap", _("Snap apps"), snap_state, snap_detail))
         return checks
+
+    def _gtk4_compat_check(self, cur: Current) -> Check:
+        """The GTK 4 row when our install of the current theme is in place:
+        the compatibility layer and theme build problems."""
+        title = _("GTK 4 apps")
+        notes = []
+        state = gtk4.compat_status()
+        if state in ("missing", "stale"):
+            if gtk4.needs_compat_repair():
+                return Check("gtk4", title, "problem", _(
+                    "This theme's GTK 4 styles break the Files sidebar — use Fix All"))
+            notes.append(_("its Files sidebar fix wasn't applied, because the "
+                           "changed gtk.css couldn't be backed up"))
+        elif state == "applied":
+            notes.append(_("Files sidebar fix applied"))
+        elif state == "modified":
+            notes.append(_("Files sidebar fix applied; your changes to it are kept"))
+        elif state == "unparseable":
+            notes.append(_("its GTK 4 styles can't be checked safely, so no "
+                           "compatibility fixes were applied"))
+        if gtk4.uncompiled_scss():
+            notes.append(_("its GTK 4 styles contain uncompiled SCSS, so some "
+                           "may not work"))
+        if notes:
+            return Check("gtk4", title, "info", _("“{name}” ({notes})").format(
+                name=cur.style, notes=_("; ").join(notes)))
+        return Check("gtk4", title, "ok", _("“{name}”").format(name=cur.style))
+
+    def _scheme_check(self, cur: Current, theme: themes.Theme | None) -> Check:
+        title = _("Light or dark")
+        default = _is_default(cur.style)
+        mode = _("Dark") if cur.dark else _("Light")
+        blocked = dict(settings_ini.writable_problems(cur.dark))
+        for which, error in self._settings_ini_errors.items():
+            if which not in blocked and settings_ini.needs_change(which, cur.dark):
+                blocked[which] = error
+        want = None if default or theme is None else self._scheme_for(theme)
+        if want and want != cur.scheme:
+            return Check("scheme", title, "problem", _(
+                "“{name}” is a {variant} theme, but the desktop prefers {other}"
+            ).format(name=cur.style,
+                     variant=_("dark") if want == "prefer-dark" else _("light"),
+                     other=_("dark") if cur.dark else _("light")))
+        split = self._split_state(cur, theme)
+        if split["g3_problem"] and "gtk3" in blocked:
+            # GTK 3 and Electron apps really show the wrong variant and
+            # their settings.ini can't be changed: say why.
+            return Check("scheme", title, "problem", blocked["gtk3"])
+        if split["g3_problem"] or split["g4_problem"]:
+            if split["g3_problem"] and split["g4_problem"]:
+                apps = _("GTK 3, Electron and GTK 4 apps")
+            elif split["g3_problem"]:
+                apps = _("GTK 3 and Electron apps")
+            else:
+                apps = _("GTK 4 apps")
+            if cur.dark:
+                detail = _("{apps} are light, but the desktop is dark — use Fix All")
+            else:
+                detail = _("{apps} are dark, but the desktop is light — use Fix All")
+            return Check("scheme", title, "problem", detail.format(apps=apps))
+        notes = []
+        if split["g3_limited"]:
+            notes.append(_("“{name}” has no {variant} variant for GTK 3, so GTK 3 "
+                           "and Electron apps don't match").format(
+                               name=cur.style,
+                               variant=_("dark") if cur.dark else _("light")))
+        if split["g4_limited"]:
+            notes.append(_("“{name}” has no {variant} variant for GTK 4 that can "
+                           "be installed, so GTK 4 apps don't match").format(
+                               name=cur.style,
+                               variant=_("dark") if cur.dark else _("light")))
+        if split["g4_unsaved"]:
+            notes.append(_("GTK 4 apps don't match: your changed "
+                           "~/.config/gtk-4.0/gtk.css couldn't be backed up, so "
+                           "it wasn't replaced"))
+        if "gtk4" in blocked:
+            # libadwaita ignores this key; only some plain GTK 4 apps read it.
+            notes.append(blocked["gtk4"])
+        if notes:
+            return Check("scheme", title, "info", _("{mode}; {notes}").format(
+                mode=mode, notes=_("; ").join(notes)))
+        return Check("scheme", title, "ok", mode)
 
     def problems(self, cur: Current | None = None) -> list[Check]:
         return [c for c in self.status(cur) if c.state == "problem"]

@@ -7,6 +7,7 @@ src/consistency/gtk4.py
 src/consistency/i18n.py
 src/consistency/qt.py
 src/consistency/settings.py
+src/consistency/settings_ini.py
 src/consistency/shell.py
 src/consistency/snap.py
 src/consistency/window.py

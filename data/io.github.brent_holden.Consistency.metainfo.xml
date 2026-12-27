@@ -68,6 +68,12 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="0.2.1" date="2026-12-27">
+      <description>
+        <p>GTK 3, Electron and GTK 4 apps now agree on light or dark: Dark Style also sets gtk-application-prefer-dark-theme in settings.ini (keeping your other settings, with a backup and undo) and installs the matching variant of the theme's GTK 4 styles. A desktop that is half light and half dark is reported, and Fix All repairs it; changing Dark Style from Quick Settings can still cause it until then.</p>
+        <p>Third-party GTK 4 themes whose styles break newer apps get a small, marked compatibility fix. The first one repairs the Files sidebar under Orchis. Restart open apps to see changes.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-27">
       <description>
         <p>Live theme monitoring, a command line, CSS-based light/dark detection, safe Flatpak copy maintenance, Qt and Snap guidance, a color preview, and Undo Last Change.</p>

@@ -352,6 +352,75 @@ class WindowTest(FakeHomeTest):
         win.destroy()
 
 
+LIGHT_CSS = "@define-color theme_bg_color #F2F2F2;\n"
+DARK_CSS = "@define-color theme_bg_color #212121;\n"
+SIDEBAR_CSS = (".nautilus-window .sidebar-pane > toolbarview > placessidebar > "
+               "scrolledwindow > viewport > list.navigation-sidebar > row.activatable "
+               "{ padding: 0; margin: -8px 0 -8px 0; }\n")
+
+
+class SplitWindowTest(FakeHomeTest):
+    """0.2.1: the half-dark desktop shows on the light/dark row, and Fix All
+    clears it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        d = self.user_themes / "Orchis"
+        for folder in ("gtk-3.0", "gtk-4.0"):
+            extra = SIDEBAR_CSS if folder == "gtk-4.0" else ""
+            self.write(d / folder / "gtk.css", LIGHT_CSS + extra)
+            self.write(d / folder / "gtk-dark.css", DARK_CSS + extra)
+        gtk4.apply("Orchis", d)       # light, as 0.2.0 left it
+        self.write(self.config / "gtk-3.0" / "settings.ini",
+                   "[Settings]\ngtk-application-prefer-dark-theme=0\n")
+        self.backend = memory_settings(style="Orchis", scheme="prefer-dark")
+        self.engine = Engine(Settings(self.backend), FakeShell("active"),
+                             FakeFlatpak(shared=True))
+        self.win = Window(APP, engine=self.engine, live_updates=False)
+        self.win.present()
+        spin(lambda: self.win._loaded and not self.win._busy)
+
+    def tearDown(self) -> None:
+        self.win.destroy()
+        super().tearDown()
+
+    def test_scheme_row_shows_split_and_fix_all_clears_it(self) -> None:
+        from consistency import settings_ini
+        row, icon = self.win.status_rows["scheme"]
+        self.assertEqual(icon.get_icon_name(), "dialog-warning-symbolic")
+        self.assertIn("GTK 3", row.get_subtitle())
+        self.assertTrue(self.win.fix_button.get_visible())
+        self.win.fix_button.emit("clicked")
+        spin(lambda: self.win._loaded and not self.win._busy)
+        self.assertEqual(self.win.status_rows["scheme"][1].get_icon_name(),
+                         "object-select-symbolic")
+        self.assertFalse(self.win.fix_button.get_visible())
+        self.assertTrue(settings_ini.prefer_dark("gtk3"))
+        self.assertEqual(gtk4.applied_variant(), "dark")
+        self.assertTrue(self.win.dark_row.get_active())
+
+
+class CompatCssParseTest(FakeHomeTest):
+    """The managed Files sidebar block must load in GTK 4 without errors."""
+
+    def parse_errors(self, css: str) -> list[str]:
+        errors = []
+        provider = Gtk.CssProvider()
+        provider.connect("parsing-error",
+                         lambda _p, _section, error: errors.append(error.message))
+        provider.load_from_string(css)
+        return errors
+
+    def test_block_parses_cleanly(self) -> None:
+        from consistency import compat
+        for fix in compat.FIXES:
+            self.assertEqual(self.parse_errors(compat.block(fix)), [], fix)
+        out, fixes = compat.apply(LIGHT_CSS + SIDEBAR_CSS)
+        self.assertEqual(fixes, ["nautilus-sidebar"])
+        self.assertEqual(self.parse_errors(out), [])
+        self.assertEqual(self.parse_errors(out.replace("\n", "\r\n")), [])
+
+
 class WatcherTest(FakeHomeTest):
     def test_replaced_directory_is_rearmed(self) -> None:
         target = self.user_themes / "Watched"

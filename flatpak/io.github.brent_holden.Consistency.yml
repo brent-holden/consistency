@@ -25,6 +25,13 @@ finish-args:
   # theme's GTK 4 styles there (backing up anything of yours, with undo).
   - --filesystem=xdg-config/gtk-4.0:create
 
+  # GTK 3 and Electron apps pick a theme's dark variant from
+  # gtk-application-prefer-dark-theme in ~/.config/gtk-3.0/settings.ini,
+  # not from the Dark Style setting. Consistency keeps that one key in step
+  # with Dark Style (the rest of the file is kept, with a backup and undo).
+  # Nothing in ~/.config/gtk-3.0 is shared with other Flatpak apps.
+  - --filesystem=xdg-config/gtk-3.0:create
+
   # Let Flatpak apps see your theme: adds read-only access to the themes
   # folder and GTK 4 styles to Flatpak's global user override (what
   # `flatpak override --user` writes). Broad: anything that can write there

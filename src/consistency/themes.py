@@ -493,6 +493,9 @@ def _scan_css(text: str, mask: int, base_dir: Path, root: Path, light: dict,
                 target = _import_target(text[i:end + 1])
                 if target is not None:
                     url, media = target
+                    if media.strip() and not state.get("media", True):
+                        i = end + 1   # GTK 3 doesn't understand media queries
+                        continue
                     submask = mask & _condition_mask(media)
                     if submask and _is_local_import(url):
                         _parse_css_file(base_dir / url, submask, root, light, dark,
@@ -507,6 +510,8 @@ def _scan_css(text: str, mask: int, base_dir: Path, root: Path, light: dict,
                 if closing is None:
                     break
                 submask = mask & _condition_mask(text[i + match.end():opening])
+                if not state.get("media", True):
+                    submask = 0   # GTK 3 skips @media blocks entirely
                 if submask and media_depth < _MAX_MEDIA_DEPTH:
                     _scan_css(text[opening + 1:closing], submask, base_dir, root,
                               light, dark, state, depth, stack, media_depth + 1)
@@ -589,6 +594,90 @@ def css_colors(theme_path, dark: bool = False) -> dict[str, str]:
     _parse_css_file(root_path / "gtk-4.0" / "gtk.css", _BOTH, root,
                     light, dark_colors, state, 0, set())
     return dark_colors if dark else light
+
+
+def css_file_colors(path, dark: bool = False, media: bool = True,
+                    root=None) -> dict[str, str]:
+    """The final ``@define-color`` values of one CSS file (and its imports).
+
+    ``media=False`` reads it the way GTK 3 does: ``@media`` blocks and
+    media-conditioned imports are ignored for both variants.  Imports are
+    followed only inside ``root`` (default: the file's folder).
+    """
+    path = Path(path)
+    root_path = Path(root) if root is not None else path.parent
+    try:
+        resolved_root = root_path.resolve()
+    except (OSError, RuntimeError):
+        resolved_root = root_path
+    light: dict = {}
+    dark_colors: dict = {}
+    if path.is_file():
+        state = {"files": 0, "media": media}
+        _parse_css_file(path, _BOTH, resolved_root, light, dark_colors, state, 0, set())
+    return dark_colors if dark else light
+
+
+def css_variant_colors(directory, dark: bool = False, media: bool = True) -> dict[str, str]:
+    """Colors from a toolkit folder's ``gtk-dark.css`` (dark, when there is
+    one) or ``gtk.css``.  Imports may reach anywhere in the theme folder."""
+    directory = Path(directory)
+    chosen = directory / "gtk-dark.css"
+    if not (dark and chosen.is_file()):
+        chosen = directory / "gtk.css"
+    return css_file_colors(chosen, dark, media, root=directory.parent)
+
+
+def _direct_local_imports(path: Path, root: Path) -> list[Path]:
+    try:
+        if path.stat().st_size > _MAX_CSS_BYTES:
+            return []
+        text = _strip_comments(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return []
+    found = []
+    for match in re.finditer(r"@import\b", text, re.IGNORECASE):
+        end = _scan_until(text, match.start(), ";")
+        if end is None:
+            break
+        target = _import_target(text[match.start():end + 1])
+        if target is None or not _is_local_import(target[0]):
+            continue
+        try:
+            resolved = (path.parent / target[0]).resolve()
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if _inside(resolved, root) and resolved not in found:
+            found.append(resolved)
+    return found
+
+
+def local_css_imports(path, root=None, direct: bool = False) -> list[Path]:
+    """Local files a stylesheet imports, resolved, in discovery order.
+
+    Transitive unless ``direct``; depth- and count-limited.  The file itself
+    is included when an import cycle leads back to it.  Only files inside
+    ``root`` (default: the file's folder) are followed.
+    """
+    path = Path(path)
+    root_path = Path(root) if root is not None else path.parent
+    try:
+        root_resolved = root_path.resolve()
+    except (OSError, RuntimeError):
+        root_resolved = root_path
+    found: list[Path] = []
+    frontier = [path]
+    for _depth in range(_MAX_IMPORT_DEPTH):
+        following = []
+        for current in frontier:
+            for target in _direct_local_imports(current, root_resolved):
+                if target not in found and len(found) < _MAX_CSS_FILES:
+                    found.append(target)
+                    following.append(target)
+        if direct or not following:
+            break
+        frontier = following
+    return found
 
 
 def _luminance(rgb: tuple[int, int, int]) -> float:

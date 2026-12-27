@@ -68,6 +68,11 @@ def gtk4_config_dir() -> Path:
     return config_home() / "gtk-4.0"
 
 
+def gtk3_config_dir() -> Path:
+    """~/.config/gtk-3.0: settings.ini decides GTK 3's light/dark variant."""
+    return config_home() / "gtk-3.0"
+
+
 def flatpak_overrides_dir() -> Path:
     return data_home() / "flatpak" / "overrides"
 
