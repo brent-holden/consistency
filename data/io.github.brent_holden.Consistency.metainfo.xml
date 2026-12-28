@@ -29,13 +29,18 @@
   </description>
 
   <launchable type="desktop-id">io.github.brent_holden.Consistency.desktop</launchable>
-  <url type="homepage">https://github.com/brent-holden/consistency</url>
+  <url type="homepage">https://brent-holden.github.io/consistency/</url>
+  <url type="vcs-browser">https://github.com/brent-holden/consistency</url>
   <url type="bugtracker">https://github.com/brent-holden/consistency/issues</url>
 
   <screenshots>
     <screenshot type="default">
       <caption>One theme, applied everywhere</caption>
       <image>https://raw.githubusercontent.com/brent-holden/consistency/main/docs/screenshot.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Shows which apps don't match, and fixes them</caption>
+      <image>https://raw.githubusercontent.com/brent-holden/consistency/main/docs/before.png</image>
     </screenshot>
   </screenshots>
 

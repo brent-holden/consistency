@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Render the window (with a fake desktop) to docs/screenshot.png.
 
-    tests/headless.sh python3 -I tests/render_screenshot.py [dark] [out.png]
+    tests/headless.sh python3 -I tests/render_screenshot.py [dark] [before] [out.png]
+
+"before" leaves the theme unapplied, so GTK 4 and Flatpak apps show as
+not matching and the window offers Fix All.
 
 Uses a throwaway home with a few fake themes, so it shows nothing of
 yours and changes nothing.
@@ -27,6 +30,7 @@ from consistency.window import Window  # noqa: E402
 
 args = sys.argv[1:]
 DARK = "dark" in args
+BEFORE = "before" in args
 OUT = Path(next((a for a in args if a.endswith(".png")),
                 Path(__file__).resolve().parent.parent / "docs" / "screenshot.png"))
 
@@ -50,7 +54,8 @@ class Render(FakeHomeTest):
         backend = memory_settings(style="Fluent-Dark", icons="Papirus-Dark",
                                   scheme="prefer-dark", shell="Fluent-Dark")
         engine = Engine(Settings(backend), FakeShell("active"), FakeFlatpak())
-        engine.apply_style("Fluent-Dark")     # so everything shows as matching
+        if not BEFORE:
+            engine.apply_style("Fluent-Dark")     # so everything shows as matching
         Adw.StyleManager.get_default().set_color_scheme(
             Adw.ColorScheme.FORCE_DARK if DARK else Adw.ColorScheme.FORCE_LIGHT)
         app = Adw.Application(application_id="io.github.brent_holden.Consistency.Shot")
