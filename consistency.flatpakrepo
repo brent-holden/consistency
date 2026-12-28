@@ -1,0 +1,7 @@
+[Flatpak Repo]
+Title=Consistency
+Url=https://brent-holden.github.io/consistency/repo/
+Homepage=https://github.com/brent-holden/consistency
+Comment=One theme for every app
+DefaultBranch=master
+GPGKey=mDMEazHQ2hYJKwYBBAHaRw8BAQdA0IPpNVqxONn+wsRkm21SnfgvSE/ZM9GWMYnpZnL6zba0TUNvbnNpc3RlbmN5IEZsYXRwYWsgcmVwb3NpdG9yeSA8MzM0NDM2K2JyZW50LWhvbGRlbkB1c2Vycy5ub3JlcGx5LmdpdGh1Yi5jb20+iJMEExYKADsWIQSAlbQNH8w6IT8sPi/6iI7ytuQUMgUCazHQ2gIbAwULCQgHAgIiAgYVCgkICwIEFgIDAQIeBwIXgAAKCRD6iI7ytuQUMt4SAP9jUED/X++Bu+H/w5738PR4C4RPSZ/jYDpkj/nEvreKBgEAnvOqBaMv2md7LymZxLTchEfaloSW1aBv9ddKKtYK1gU=
